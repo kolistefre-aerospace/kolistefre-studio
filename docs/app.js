@@ -9,6 +9,8 @@
     buildMessages: "kolistefre_build_messages",
     agentRuns: "kolistefre_agent_runs",
     studioFiles: "kolistefre_studio_files",
+    projects: "kolistefre_projects",
+    activeProject: "kolistefre_active_project",
     settings: "kolistefre_settings"
   };
 
@@ -32,6 +34,13 @@
     }
   };
 
+  const legacyFiles = loadJson(KEYS.studioFiles, clone(window.KOLISTEFRE_TEMPLATES.dashboard));
+  const initialProjects = loadJson(KEYS.projects, [
+    { id: "proj_default", name: "My Web App", files: legacyFiles }
+  ]);
+  const initialActiveProj = localStorage.getItem(KEYS.activeProject) || initialProjects[0].id;
+  const matchedProj = initialProjects.find((p) => p.id === initialActiveProj) || initialProjects[0];
+
   const state = {
     providers: loadJson(KEYS.providers, []),
     activeProviderId: localStorage.getItem(KEYS.activeProvider) || "",
@@ -41,8 +50,12 @@
     attachment: null,
     history: loadJson(KEYS.history, []),
     agentRuns: loadJson(KEYS.agentRuns, []),
-    studioFiles: loadJson(KEYS.studioFiles, clone(window.KOLISTEFRE_TEMPLATES.dashboard)),
-    activeFile: "index.html",
+    projects: initialProjects,
+    activeProjectId: matchedProj.id,
+    studioFiles: clone(matchedProj.files || legacyFiles),
+    lastSnapshot: null,
+    lastConsoleError: "",
+    activeFile: Object.keys(matchedProj.files || legacyFiles)[0] || "index.html",
     sessionId: "sess_" + Date.now()
   };
 
@@ -482,9 +495,11 @@
         applyBtn.textContent = "Apply to Preview";
         applyBtn.onclick = () => {
           const target = lang === "css" ? "styles.css" : (lang === "js" || lang === "javascript") ? "app.js" : "index.html";
+          state.lastSnapshot = clone(state.studioFiles);
+          $("revertBtn").disabled = false;
           state.studioFiles[target] = codeText;
           state.activeFile = target;
-          saveJson(KEYS.studioFiles, state.studioFiles);
+          persistActiveProject();
           renderFileTabs();
           runPreview();
           toast(`Applied to ${target}`);
@@ -543,6 +558,12 @@
       body.className = "msg-body";
       renderSafeRichText(body, m.content, options.allowApply);
       card.append(role, body);
+      if (m.appliedFiles && m.appliedFiles.length) {
+        const badge = document.createElement("div");
+        badge.className = "applied-badge";
+        badge.textContent = `Applied & previewed: ${m.appliedFiles.join(", ")}`;
+        card.appendChild(badge);
+      }
       feed.appendChild(card);
     });
     feed.scrollTop = feed.scrollHeight;
@@ -585,20 +606,143 @@
     });
   }
 
-  async function runBuildPrompt() {
+  function setLoopPhase(phase) {
+    const bar = $("agentLoopBar");
+    if (!phase) {
+      bar.classList.add("hidden");
+      return;
+    }
+    bar.classList.remove("hidden");
+    const order = ["PLAN", "EXECUTE", "OBSERVE", "COMPLETE"];
+    const targetIdx = order.indexOf(phase);
+    bar.querySelectorAll(".loop-pill").forEach((pill) => {
+      const idx = order.indexOf(pill.dataset.phase);
+      pill.classList.remove("active", "done");
+      if (phase === "COMPLETE" || idx < targetIdx) pill.classList.add("done");
+      else if (idx === targetIdx) pill.classList.add("active");
+    });
+  }
+
+  function extractGeneratedFiles(replyText) {
+    const files = {};
+    const regex = /```([a-zA-Z0-9_.:-]+)?\n([\s\S]*?)```/g;
+    let match;
+    while ((match = regex.exec(replyText)) !== null) {
+      const header = (match[1] || "").trim();
+      const body = match[2] || "";
+      if (!body.trim()) continue;
+      if (header.includes(":")) {
+        const path = header.split(":")[1].trim();
+        if (path && !path.includes("..")) {
+          files[path] = body;
+          continue;
+        }
+      }
+      const lang = header.toLowerCase();
+      if (lang === "html") files["index.html"] = body;
+      else if (lang === "css") files["styles.css"] = body;
+      else if (lang === "js" || lang === "javascript") files["app.js"] = body;
+    }
+    return files;
+  }
+
+  function persistActiveProject() {
+    const proj = state.projects.find((p) => p.id === state.activeProjectId);
+    if (proj) proj.files = clone(state.studioFiles);
+    saveJson(KEYS.projects, state.projects);
+    saveJson(KEYS.studioFiles, state.studioFiles);
+  }
+
+  function renderProjectSelect() {
+    const sel = $("projectSelect");
+    sel.innerHTML = "";
+    state.projects.forEach((p) => {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = p.name;
+      if (p.id === state.activeProjectId) opt.selected = true;
+      sel.appendChild(opt);
+    });
+  }
+
+  $("projectSelect").addEventListener("change", (e) => {
+    const next = state.projects.find((p) => p.id === e.target.value);
+    if (!next) return;
+    state.activeProjectId = next.id;
+    state.studioFiles = clone(next.files || window.KOLISTEFRE_TEMPLATES.blank);
+    state.activeFile = Object.keys(state.studioFiles)[0] || "index.html";
+    localStorage.setItem(KEYS.activeProject, next.id);
+    renderFileTabs();
+    runPreview();
+    toast(`Opened ${next.name}`);
+  });
+
+  $("newProjectBtn").addEventListener("click", () => {
+    const name = prompt("New project name:", `App ${state.projects.length + 1}`);
+    if (!name || !name.trim()) return;
+    const proj = {
+      id: "proj_" + Date.now(),
+      name: name.trim(),
+      files: clone(window.KOLISTEFRE_TEMPLATES.blank)
+    };
+    state.projects.push(proj);
+    state.activeProjectId = proj.id;
+    state.studioFiles = clone(proj.files);
+    state.activeFile = "index.html";
+    state.lastSnapshot = null;
+    $("revertBtn").disabled = true;
+    saveJson(KEYS.projects, state.projects);
+    localStorage.setItem(KEYS.activeProject, proj.id);
+    renderProjectSelect();
+    renderFileTabs();
+    runPreview();
+    toast(`Created ${proj.name}`);
+  });
+
+  $("revertBtn").addEventListener("click", () => {
+    if (!state.lastSnapshot) return;
+    state.studioFiles = clone(state.lastSnapshot);
+    state.lastSnapshot = null;
+    $("revertBtn").disabled = true;
+    persistActiveProject();
+    renderFileTabs();
+    runPreview();
+    toast("Reverted last AI edit");
+  });
+
+  function buildStandaloneHtml() {
+    let html = state.studioFiles["index.html"] || "<body><p>Empty project</p></body>";
+    const css = state.studioFiles["styles.css"] || "";
+    const js = state.studioFiles["app.js"] || "";
+    html = html
+      .replace(/<link[^>]*href=["']styles\.css["'][^>]*>/i, () => `<style>${css}</style>`)
+      .replace(/<script[^>]*src=["']app\.js["'][^>]*><\/script>/i, () => `<script>${js}<\/script>`);
+    if (!/<style>/i.test(html) && css.trim()) html = `<style>${css}</style>\n` + html;
+    if (!/<script>/i.test(html) && js.trim()) html += `\n<script>${js}<\/script>`;
+    return html;
+  }
+
+  $("exportAppBtn").addEventListener("click", () => {
+    const proj = state.projects.find((p) => p.id === state.activeProjectId);
+    const slug = (proj?.name || "kolistefre_app").toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    downloadBlob(`${slug}.html`, buildStandaloneHtml(), "text/html");
+    toast("Exported standalone HTML app");
+  });
+
+  async function runBuildPrompt(overridePrompt) {
     const input = $("buildPromptInput");
-    const raw = input.value.trim();
+    const raw = (overridePrompt !== undefined ? overridePrompt : input.value).trim();
     if (!raw) return;
 
     const prov = getActiveProvider();
     if (!prov) {
       openConnectModal();
-      toast("Connect a model to run AI Builder");
+      toast("Connect a model to run Kolistefre Agent");
       return;
     }
 
     const fileSnapshot = Object.entries(state.studioFiles)
-      .map(([name, content]) => `--- ${name} ---\n${String(content).slice(0, 4000)}`)
+      .map(([name, content]) => `--- ${name} ---\n${String(content).slice(0, 5000)}`)
       .join("\n\n");
 
     state.buildMessages.push({
@@ -606,20 +750,56 @@
       content: raw,
       apiContent: `${raw}\n\nCurrent project files:\n${fileSnapshot}`
     });
-    input.value = "";
+    if (overridePrompt === undefined) input.value = "";
     renderBuildMessages();
 
     const btn = $("buildSendBtn");
     btn.disabled = true;
     btn.textContent = "…";
+    setLoopPhase("PLAN");
 
     try {
-      const sys = "You are Kolistefre Coder inside a live web studio. Always return complete runnable code in fenced ```html, ```css, and ```js code blocks so the user can apply them directly to index.html, styles.css, and app.js.";
+      const sys = [
+        "You are Kolistefre Agent inside a live web app builder.",
+        "Return a concise 1-2 sentence explanation followed by COMPLETE updated files using fenced blocks labeled ```html, ```css, and ```js (or ```html:filename.html for extra files).",
+        "Never use placeholders like '// rest of code'. Ensure HTML links styles.css and app.js cleanly."
+      ].join(" ");
+      setLoopPhase("EXECUTE");
       const reply = await callModelApi(prov, sys, state.buildMessages);
-      state.buildMessages.push({ role: "assistant", content: reply, model: prov.model });
+
+      const generated = extractGeneratedFiles(reply);
+      const generatedNames = Object.keys(generated);
+      const appliedFiles = [];
+
+      if ($("autoApplyToggle").checked && generatedNames.length > 0) {
+        setLoopPhase("OBSERVE");
+        state.lastSnapshot = clone(state.studioFiles);
+        $("revertBtn").disabled = false;
+        generatedNames.forEach((fileName) => {
+          state.studioFiles[fileName] = generated[fileName];
+          appliedFiles.push(fileName);
+        });
+        if (!appliedFiles.includes(state.activeFile)) {
+          state.activeFile = appliedFiles[0];
+        }
+        persistActiveProject();
+        renderFileTabs();
+        document.querySelector('.seg-btn[data-pane="preview"]')?.click();
+        runPreview();
+      }
+
+      state.buildMessages.push({
+        role: "assistant",
+        content: reply,
+        model: prov.model,
+        appliedFiles
+      });
       saveJson(KEYS.buildMessages, state.buildMessages.slice(-24));
       renderBuildMessages();
+      setLoopPhase("COMPLETE");
+      if (appliedFiles.length) toast(`Built & previewed ${appliedFiles.join(", ")}`);
     } catch (err) {
+      setLoopPhase(null);
       state.buildMessages.push({ role: "error", content: `Request failed: ${err.message}` });
       renderBuildMessages();
     } finally {
@@ -628,7 +808,7 @@
     }
   }
 
-  $("buildSendBtn").addEventListener("click", runBuildPrompt);
+  $("buildSendBtn").addEventListener("click", () => runBuildPrompt());
   $("buildPromptInput").addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
@@ -637,8 +817,13 @@
   });
   $("clearBuildChatBtn").addEventListener("click", () => {
     state.buildMessages = [];
+    setLoopPhase(null);
     saveJson(KEYS.buildMessages, []);
     renderBuildMessages();
+  });
+  $("fixErrorBtn").addEventListener("click", () => {
+    if (!state.lastConsoleError) return;
+    runBuildPrompt(`Fix this runtime error observed in the live preview console:\n${state.lastConsoleError}`);
   });
 
   // Create Prompt View
@@ -862,15 +1047,17 @@
 
   $("codeEditor").addEventListener("input", () => {
     state.studioFiles[state.activeFile] = $("codeEditor").value;
-    saveJson(KEYS.studioFiles, state.studioFiles);
+    persistActiveProject();
   });
 
   $("templateSelect").addEventListener("change", (e) => {
     const tpl = window.KOLISTEFRE_TEMPLATES[e.target.value];
     if (!tpl) return;
+    state.lastSnapshot = clone(state.studioFiles);
+    $("revertBtn").disabled = false;
     state.studioFiles = clone(tpl);
     state.activeFile = Object.keys(state.studioFiles)[0];
-    saveJson(KEYS.studioFiles, state.studioFiles);
+    persistActiveProject();
     renderFileTabs();
     runPreview();
     toast("Template loaded");
@@ -883,7 +1070,7 @@
     if (!clean) return;
     if (!(clean in state.studioFiles)) state.studioFiles[clean] = "";
     state.activeFile = clean;
-    saveJson(KEYS.studioFiles, state.studioFiles);
+    persistActiveProject();
     renderFileTabs();
   });
 
@@ -898,10 +1085,16 @@
     line.textContent = `[${level}] ${text}`;
     box.appendChild(line);
     box.scrollTop = box.scrollHeight;
+    if (level === "error") {
+      state.lastConsoleError = text;
+      $("fixErrorBtn").classList.remove("hidden");
+    }
   }
 
   $("clearConsoleBtn").addEventListener("click", () => {
     $("consoleOutput").innerHTML = "";
+    state.lastConsoleError = "";
+    $("fixErrorBtn").classList.add("hidden");
   });
 
   window.addEventListener("message", (event) => {
@@ -912,6 +1105,8 @@
 
   function runPreview() {
     $("consoleOutput").innerHTML = "";
+    state.lastConsoleError = "";
+    $("fixErrorBtn").classList.add("hidden");
     let html = state.studioFiles["index.html"] || "<body><p>Add an index.html file to preview.</p></body>";
     const css = state.studioFiles["styles.css"] || "";
     const js = state.studioFiles["app.js"] || "";
@@ -1129,6 +1324,7 @@ model.save_pretrained(OUTPUT_DIR)`;
   applySettingsUI();
   renderProviderSelectors();
   renderProviders();
+  renderProjectSelect();
   renderFileTabs();
   runPreview();
   renderBuildMessages();

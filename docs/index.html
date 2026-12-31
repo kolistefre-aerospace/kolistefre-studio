@@ -76,17 +76,19 @@
         <!-- VIEW 1: SPLIT BUILD WORKBENCH (AI STUDIO STYLE) -->
         <section id="view-build" class="view active">
           <div class="view-header">
-            <div>
-              <h1>Build Workspace</h1>
-              <p class="subtext">Chat on the left, live preview &amp; editable code on the right.</p>
-            </div>
             <div class="header-actions">
+              <select id="projectSelect" class="select-input" aria-label="Active project"></select>
+              <button id="newProjectBtn" class="btn btn-secondary btn-sm" type="button">+ Project</button>
               <select id="templateSelect" class="select-input" aria-label="Load starter template">
                 <option value="dashboard">Template: Analytics App</option>
                 <option value="landing">Template: Product Card</option>
                 <option value="blank">Template: Blank Page</option>
               </select>
+            </div>
+            <div class="header-actions">
               <button id="addFileBtn" class="btn btn-secondary btn-sm" type="button">+ File</button>
+              <button id="revertBtn" class="btn btn-ghost btn-sm" type="button" disabled title="Undo last AI edit">Undo</button>
+              <button id="exportAppBtn" class="btn btn-secondary btn-sm" type="button" title="Download standalone HTML app">Export</button>
               <div class="segmented" role="tablist" aria-label="Preview mode">
                 <button class="seg-btn active" data-pane="preview" type="button">Preview</button>
                 <button class="seg-btn" data-pane="code" type="button">Code</button>
@@ -99,13 +101,23 @@
             <!-- Left: Builder Chat -->
             <div class="builder-chat-pane">
               <div class="pane-title">
-                <span>AI Builder Chat</span>
+                <span>Kolistefre Agent</span>
+                <label class="auto-apply-toggle" title="Automatically apply generated code to preview">
+                  <input id="autoApplyToggle" type="checkbox" checked />
+                  <span>Auto-apply</span>
+                </label>
                 <button id="clearBuildChatBtn" class="btn btn-ghost btn-xs" type="button">Clear</button>
+              </div>
+              <div id="agentLoopBar" class="agent-loop-bar hidden" aria-live="polite">
+                <span class="loop-pill" data-phase="PLAN">PLAN</span>
+                <span class="loop-pill" data-phase="EXECUTE">EXECUTE</span>
+                <span class="loop-pill" data-phase="OBSERVE">OBSERVE</span>
+                <span class="loop-pill" data-phase="COMPLETE">READY</span>
               </div>
               <div id="buildChatFeed" class="chat-feed compact-feed" role="log" aria-live="polite"></div>
               <div class="composer compact-composer">
                 <div class="composer-row">
-                  <textarea id="buildPromptInput" rows="2" placeholder="Ask AI to build or edit index.html / styles.css / app.js…"></textarea>
+                  <textarea id="buildPromptInput" rows="2" placeholder="Describe an app or edit… (Ctrl+Enter to build)"></textarea>
                   <button id="buildSendBtn" class="btn btn-primary btn-sm" type="button">Build</button>
                 </div>
               </div>
@@ -117,6 +129,7 @@
                 <div class="file-tabs" id="fileTabs" role="tablist" aria-label="Project files"></div>
                 <div class="header-actions">
                   <button id="downloadFileBtn" class="btn btn-ghost btn-xs" type="button">Download</button>
+                  <button id="fixErrorBtn" class="btn btn-amber btn-xs hidden" type="button">Fix with AI</button>
                   <button id="clearConsoleBtn" class="btn btn-ghost btn-xs" type="button">Clear Log</button>
                 </div>
               </div>
