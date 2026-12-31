@@ -1,0 +1,16 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: kolistefre-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    environment:
+      - OLLAMA_HOST=0.0.0.0:11434
+      - OLLAMA_ORIGINS=https://kolistefre-aerospace.github.io,http://localhost:*,http://127.0.0.1:*
+    volumes:
+      - ollama_data:/root/.ollama
+      - ./Modelfile.kolistefre:/Modelfile.kolistefre:ro
+
+volumes:
+  ollama_data:
