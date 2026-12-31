@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private workspace settings and metadata for an authenticated Kolistefre AI user.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "description": "User display name" },
+        "email": { "type": "string", "description": "Private Google account email" },
+        "preferredProviderId": { "type": "string", "description": "Active model provider ID" },
+        "darkMode": { "type": "boolean", "description": "Preferred dark theme flag" },
+        "totalEstimatedTokens": { "type": "integer", "description": "Cumulative estimated tokens used" },
+        "totalRequests": { "type": "integer", "description": "Cumulative AI requests sent" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set on creation via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp updated via FieldValue.serverTimestamp()" }
+      },
+      "required": ["displayName", "darkMode", "totalEstimatedTokens", "totalRequests", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "A persistent AI chat conversation thread.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "modelId": { "type": "string" },
+        "providerType": { "type": "string", "enum": ["FIREBASE_AI", "OLLAMA", "OPENAI_COMPATIBLE"] },
+        "systemPrompt": { "type": "string" },
+        "projectId": { "type": "string" },
+        "messageCount": { "type": "integer" },
+        "estimatedTokens": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "modelId", "providerType", "messageCount", "estimatedTokens", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A single message within a conversation.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string" },
+        "modelId": { "type": "string" },
+        "providerType": { "type": "string", "enum": ["FIREBASE_AI", "OLLAMA", "OPENAI_COMPATIBLE"] },
+        "tokenEstimate": { "type": "integer" },
+        "attachmentName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "content", "modelId", "providerType", "tokenEstimate", "createdAt"]
+    },
+    "ModelProvider": {
+      "title": "ModelProvider",
+      "description": "User-configured inference provider endpoint metadata (secrets stay strictly on device).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "providerType": { "type": "string", "enum": ["FIREBASE_AI", "OLLAMA", "OPENAI_COMPATIBLE"] },
+        "baseUrl": { "type": "string" },
+        "modelName": { "type": "string" },
+        "contextWindow": { "type": "integer" },
+        "temperature": { "type": "number" },
+        "systemPrompt": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "providerType", "modelName", "contextWindow", "temperature", "createdAt", "updatedAt"]
+    },
+    "WorkspaceProject": {
+      "title": "WorkspaceProject",
+      "description": "A software engineering project managed in Kolistefre AI.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "languageStack": { "type": "string" },
+        "targetPlatform": { "type": "string", "enum": ["ANDROID", "WEB", "BACKEND", "PYTHON_AI", "FULL_STACK"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "description", "languageStack", "targetPlatform", "createdAt", "updatedAt"]
+    },
+    "ProjectFile": {
+      "title": "ProjectFile",
+      "description": "A source file belonging to a WorkspaceProject.",
+      "type": "object",
+      "properties": {
+        "path": { "type": "string" },
+        "language": { "type": "string" },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["path", "language", "content", "createdAt", "updatedAt"]
+    },
+    "AgentRun": {
+      "title": "AgentRun",
+      "description": "A structured Kolistefre AI Agent planning/execution run record.",
+      "type": "object",
+      "properties": {
+        "goal": { "type": "string" },
+        "projectId": { "type": "string" },
+        "modelId": { "type": "string" },
+        "phase": { "type": "string", "enum": ["PLAN", "EXECUTE", "OBSERVE", "DEBUG", "VERIFY", "COMPLETE", "FAILED"] },
+        "summary": { "type": "string" },
+        "planSteps": { "type": "array" },
+        "commandsToReview": { "type": "array" },
+        "verificationChecks": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["goal", "modelId", "phase", "summary", "planSteps", "commandsToReview", "verificationChecks", "createdAt", "updatedAt"]
+    },
+    "TrainingBlueprint": {
+      "title": "TrainingBlueprint",
+      "description": "A LoRA/QLoRA fine-tuning or RAG ingestion configuration blueprint for external GPU execution.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "jobType": { "type": "string", "enum": ["LORA_FINETUNE", "QLORA_FINETUNE", "RAG_INGESTION"] },
+        "baseModel": { "type": "string" },
+        "datasetName": { "type": "string" },
+        "datasetNotes": { "type": "string" },
+        "loraRank": { "type": "integer" },
+        "learningRate": { "type": "string" },
+        "epochs": { "type": "integer" },
+        "batchSize": { "type": "integer" },
+        "status": { "type": "string", "enum": ["BLUEPRINT", "READY_TO_EXPORT"] },
+        "generatedScript": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "jobType", "baseModel", "datasetName", "loraRank", "learningRate", "epochs", "batchSize", "status", "generatedScript", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user workspace profile and usage counters."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "User-isolated AI chat conversations."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Ordered messages in a user conversation."
+    },
+    "/users/{userId}/providers/{providerId}": {
+      "schema": { "$ref": "#/entities/ModelProvider" },
+      "description": "Configured open-source and cloud inference providers (no plaintext API keys)."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/WorkspaceProject" },
+      "description": "User software engineering projects."
+    },
+    "/users/{userId}/projects/{projectId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/ProjectFile" },
+      "description": "Source code files within a project."
+    },
+    "/users/{userId}/agentRuns/{runId}": {
+      "schema": { "$ref": "#/entities/AgentRun" },
+      "description": "Kolistefre AI Agent structured execution runs."
+    },
+    "/users/{userId}/trainingConfigs/{configId}": {
+      "schema": { "$ref": "#/entities/TrainingBlueprint" },
+      "description": "Fine-tuning LoRA/QLoRA and RAG ingestion blueprints."
+    }
+  }
+}

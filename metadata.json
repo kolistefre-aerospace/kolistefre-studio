@@ -1,0 +1,6 @@
+{
+  "name": "Kolistefre AI",
+  "description": "Independent AI workspace with streaming chat, configurable open-source model endpoints, autonomous coding agent planning, project file explorer, and training blueprint operations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
