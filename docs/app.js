@@ -6,6 +6,7 @@
     providers: "kolistefre_providers",
     activeProvider: "kolistefre_active_provider",
     history: "kolistefre_history",
+    buildMessages: "kolistefre_build_messages",
     agentRuns: "kolistefre_agent_runs",
     studioFiles: "kolistefre_studio_files",
     settings: "kolistefre_settings"
@@ -13,11 +14,30 @@
 
   const DEFAULT_SETTINGS = { temperature: 0.4, maxTokens: 2048, topP: 0.95 };
 
+  const PROVIDER_DEFAULTS = {
+    gemini: {
+      name: "Gemini API",
+      url: "https://generativelanguage.googleapis.com/v1beta",
+      model: "gemini-2.5-flash"
+    },
+    openai: {
+      name: "OpenAI-Compatible",
+      url: "https://api.openai.com/v1",
+      model: "gpt-4o-mini"
+    },
+    ollama: {
+      name: "Ollama Server",
+      url: "http://localhost:11434",
+      model: "qwen2.5-coder:7b"
+    }
+  };
+
   const state = {
     providers: loadJson(KEYS.providers, []),
     activeProviderId: localStorage.getItem(KEYS.activeProvider) || "",
     settings: loadJson(KEYS.settings, { ...DEFAULT_SETTINGS }),
     messages: [],
+    buildMessages: loadJson(KEYS.buildMessages, []),
     attachment: null,
     history: loadJson(KEYS.history, []),
     agentRuns: loadJson(KEYS.agentRuns, []),
@@ -66,7 +86,7 @@
     localStorage.setItem(KEYS.theme, next);
   });
 
-  // Navigation & Responsive Drawers
+  // Navigation & Drawers
   const workspace = document.querySelector(".workspace");
   const sidebar = $("sidebar");
   const inspector = $("inspector");
@@ -85,17 +105,87 @@
     if (name === "models") renderProviders();
     if (name === "training") renderTrainingScript();
     if (name === "agent") renderAgentRuns();
+    if (name === "prompt") renderPromptMessages();
+    if (name === "build") renderBuildMessages();
   }
 
   $("menuToggle").addEventListener("click", () => sidebar.classList.toggle("open"));
   $("settingsToggle").addEventListener("click", () => {
-    if (window.innerWidth <= 1024) {
+    if (window.innerWidth <= 1100) {
       inspector.classList.toggle("open");
     } else {
       workspace.classList.toggle("inspector-hidden");
     }
   });
   $("closeInspectorBtn").addEventListener("click", () => inspector.classList.remove("open"));
+
+  // Segmented Preview / Code toggle
+  document.querySelectorAll(".seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const pane = btn.dataset.pane;
+      document.querySelectorAll(".seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      $("previewStage").classList.toggle("active", pane === "preview");
+      $("codeStage").classList.toggle("active", pane === "code");
+      if (pane === "preview") runPreview();
+    });
+  });
+
+  // Connect Modal
+  function openConnectModal() {
+    $("connectModal").classList.remove("hidden");
+  }
+  function closeConnectModal() {
+    $("connectModal").classList.add("hidden");
+  }
+
+  $("connectTriggerBtn").addEventListener("click", openConnectModal);
+  $("openConnectModalBtn").addEventListener("click", openConnectModal);
+  $("closeConnectModalBtn").addEventListener("click", closeConnectModal);
+  $("cancelConnectBtn").addEventListener("click", closeConnectModal);
+  $("connectModal").addEventListener("click", (e) => {
+    if (e.target.id === "connectModal") closeConnectModal();
+  });
+
+  function syncProviderPreset(typeSelId, urlId, modelId) {
+    $(typeSelId).addEventListener("change", () => {
+      const preset = PROVIDER_DEFAULTS[$(typeSelId).value];
+      if (!preset) return;
+      $(urlId).value = preset.url;
+      $(modelId).value = preset.model;
+    });
+  }
+  syncProviderPreset("modalProvType", "modalProvUrl", "modalProvModel");
+  syncProviderPreset("provType", "provUrl", "provModel");
+
+  $("saveConnectBtn").addEventListener("click", () => {
+    const type = $("modalProvType").value;
+    const baseUrl = $("modalProvUrl").value.trim().replace(/\/+$/, "");
+    const model = $("modalProvModel").value.trim();
+    const apiKey = $("modalProvKey").value.trim();
+    if (!baseUrl || !model) {
+      toast("Enter base URL and model ID");
+      return;
+    }
+    if (type !== "ollama" && !apiKey) {
+      toast("Enter an API key for this provider");
+      return;
+    }
+    const name = `${PROVIDER_DEFAULTS[type]?.name || type} (${model})`;
+    addProvider({ name, type, baseUrl, model, apiKey });
+    $("modalProvKey").value = "";
+    closeConnectModal();
+  });
+
+  function addProvider({ name, type, baseUrl, model, apiKey }) {
+    const prov = { id: "prov_" + Date.now(), name, type, baseUrl, model, apiKey };
+    state.providers.push(prov);
+    state.activeProviderId = prov.id;
+    saveJson(KEYS.providers, state.providers);
+    localStorage.setItem(KEYS.activeProvider, prov.id);
+    renderProviderSelectors();
+    renderProviders();
+    toast("Model connected");
+  }
 
   // Run Settings
   function applySettingsUI() {
@@ -124,21 +214,20 @@
     toast("Settings reset");
   });
 
-  // Providers
   function getActiveProvider() {
     return state.providers.find((p) => p.id === state.activeProviderId) || null;
   }
 
   function updateConnectionBadge() {
     const prov = getActiveProvider();
-    const badge = $("connectionBadge");
+    const badge = $("connectTriggerBtn");
     const text = $("connectionText");
     if (prov) {
       badge.classList.add("connected");
       text.textContent = prov.model;
     } else {
       badge.classList.remove("connected");
-      text.textContent = "No endpoint";
+      text.textContent = "Connect Model";
     }
   }
 
@@ -148,13 +237,13 @@
     if (!state.providers.length) {
       const opt = document.createElement("option");
       opt.value = "";
-      opt.textContent = "No endpoint configured";
+      opt.textContent = "No model connected";
       sel.appendChild(opt);
     } else {
       state.providers.forEach((p) => {
         const opt = document.createElement("option");
         opt.value = p.id;
-        opt.textContent = `${p.name} · ${p.model}`;
+        opt.textContent = `${p.name}`;
         if (p.id === state.activeProviderId) opt.selected = true;
         sel.appendChild(opt);
       });
@@ -170,37 +259,27 @@
   });
 
   $("addProviderBtn").addEventListener("click", () => {
-    const name = $("provName").value.trim();
+    const name = $("provName").value.trim() || PROVIDER_DEFAULTS[$("provType").value]?.name || "Provider";
     const type = $("provType").value;
     const baseUrl = $("provUrl").value.trim().replace(/\/+$/, "");
     const model = $("provModel").value.trim();
     const apiKey = $("provKey").value.trim();
-    if (!name || !baseUrl || !model) {
-      toast("Enter display name, base URL, and model ID");
+    if (!baseUrl || !model) {
+      toast("Enter base URL and model ID");
       return;
     }
-    const prov = { id: "prov_" + Date.now(), name, type, baseUrl, model, apiKey };
-    state.providers.push(prov);
-    state.activeProviderId = prov.id;
-    saveJson(KEYS.providers, state.providers);
-    localStorage.setItem(KEYS.activeProvider, prov.id);
-    $("provName").value = "";
-    $("provUrl").value = "";
-    $("provModel").value = "";
+    addProvider({ name, type, baseUrl, model, apiKey });
     $("provKey").value = "";
-    renderProviderSelectors();
-    renderProviders();
-    toast("Endpoint added & selected");
   });
 
   function renderProviders() {
     const container = $("providersList");
     container.innerHTML = "";
     if (!state.providers.length) {
-      const empty = document.createElement("p");
-      empty.className = "hint-note";
-      empty.textContent = "No endpoints registered yet. Add an Ollama server or OpenAI-compatible HTTPS endpoint above to run live prompts.";
-      container.appendChild(empty);
+      const p = document.createElement("p");
+      p.className = "hint-note";
+      p.textContent = "No model connected yet. Add Gemini API, an OpenAI-compatible server, or Ollama above.";
+      container.appendChild(p);
       return;
     }
     state.providers.forEach((p) => {
@@ -250,12 +329,22 @@
     const prov = getActiveProvider();
     const out = $("probeStatus");
     if (!prov) {
-      out.textContent = "No endpoint selected. Add one in the Models tab first.";
+      out.textContent = "Click Connect above to add a model endpoint.";
+      openConnectModal();
       return;
     }
-    const probeUrl = prov.type === "ollama" ? `${prov.baseUrl}/api/tags` : `${prov.baseUrl}/models`;
     const headers = {};
-    if (prov.apiKey) headers["Authorization"] = `Bearer ${prov.apiKey}`;
+    let probeUrl = "";
+    if (prov.type === "gemini") {
+      probeUrl = `${prov.baseUrl}/models/${encodeURIComponent(prov.model)}`;
+      headers["x-goog-api-key"] = prov.apiKey || "";
+    } else if (prov.type === "ollama") {
+      probeUrl = `${prov.baseUrl}/api/tags`;
+      if (prov.apiKey) headers["Authorization"] = `Bearer ${prov.apiKey}`;
+    } else {
+      probeUrl = `${prov.baseUrl}/models`;
+      if (prov.apiKey) headers["Authorization"] = `Bearer ${prov.apiKey}`;
+    }
     out.textContent = "Testing connection…";
     const start = performance.now();
     try {
@@ -263,25 +352,350 @@
       const ms = Math.round(performance.now() - start);
       out.textContent = res.ok ? `Connected · HTTP ${res.status} (${ms} ms)` : `HTTP ${res.status} (${ms} ms)`;
     } catch (err) {
-      out.textContent = `Connection failed: ${err.message} (check HTTPS & CORS settings)`;
+      out.textContent = `Connection failed: ${err.message} (check URL, HTTPS & CORS)`;
     }
   });
 
-  // Chat / Create Prompt
+  // Real Inference Helper (Gemini / OpenAI-compatible / Ollama)
+  async function callModelApi(prov, systemText, historyMessages) {
+    if (prov.type === "gemini") {
+      const contents = historyMessages
+        .filter((m) => m.role === "user" || m.role === "assistant")
+        .map((m) => ({
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text: m.apiContent || m.content }]
+        }));
+      const body = {
+        contents,
+        generationConfig: {
+          temperature: state.settings.temperature,
+          topP: state.settings.topP,
+          maxOutputTokens: state.settings.maxTokens
+        }
+      };
+      if (systemText) {
+        body.systemInstruction = { parts: [{ text: systemText }] };
+      }
+      const res = await fetch(`${prov.baseUrl}/models/${encodeURIComponent(prov.model)}:generateContent`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": prov.apiKey || ""
+        },
+        body: JSON.stringify(body)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+      const data = await res.json();
+      const parts = data.candidates?.[0]?.content?.parts || [];
+      return parts.map((p) => p.text || "").join("") || "(Empty response)";
+    }
+
+    const apiMessages = [];
+    if (systemText) apiMessages.push({ role: "system", content: systemText });
+    historyMessages.forEach((m) => {
+      if (m.role === "user" || m.role === "assistant") {
+        apiMessages.push({ role: m.role, content: m.apiContent || m.content });
+      }
+    });
+
+    const headers = { "Content-Type": "application/json" };
+    if (prov.apiKey) headers["Authorization"] = `Bearer ${prov.apiKey}`;
+
+    if (prov.type === "ollama") {
+      const res = await fetch(`${prov.baseUrl}/api/chat`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: prov.model,
+          stream: false,
+          messages: apiMessages,
+          options: {
+            temperature: state.settings.temperature,
+            top_p: state.settings.topP,
+            num_predict: state.settings.maxTokens
+          }
+        })
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+      const data = await res.json();
+      return data.message?.content || "(Empty response)";
+    }
+
+    const res = await fetch(`${prov.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: prov.model,
+        messages: apiMessages,
+        temperature: state.settings.temperature,
+        top_p: state.settings.topP,
+        max_tokens: state.settings.maxTokens
+      })
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    const data = await res.json();
+    return data.choices?.[0]?.message?.content || "(Empty response)";
+  }
+
+  // Safe Rendering with Copy & Apply-to-Preview on code blocks
+  function renderSafeRichText(container, text, allowApply) {
+    const regex = /```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g;
+    let lastIndex = 0;
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        const plain = text.slice(lastIndex, match.index);
+        if (plain.trim()) {
+          const span = document.createElement("span");
+          span.textContent = plain;
+          container.appendChild(span);
+        }
+      }
+      const lang = (match[1] || "code").toLowerCase();
+      const codeText = match[2] || "";
+      const wrap = document.createElement("div");
+      wrap.className = "code-block-wrap";
+
+      const bar = document.createElement("div");
+      bar.className = "code-block-bar";
+      const label = document.createElement("span");
+      label.textContent = lang;
+
+      const btns = document.createElement("div");
+      btns.className = "header-actions";
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "btn btn-ghost btn-xs";
+      copyBtn.textContent = "Copy";
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(codeText);
+          toast("Copied code");
+        } catch (_) {}
+      };
+      btns.appendChild(copyBtn);
+
+      if (allowApply && ["html", "css", "js", "javascript"].includes(lang)) {
+        const applyBtn = document.createElement("button");
+        applyBtn.type = "button";
+        applyBtn.className = "btn btn-primary btn-xs";
+        applyBtn.textContent = "Apply to Preview";
+        applyBtn.onclick = () => {
+          const target = lang === "css" ? "styles.css" : (lang === "js" || lang === "javascript") ? "app.js" : "index.html";
+          state.studioFiles[target] = codeText;
+          state.activeFile = target;
+          saveJson(KEYS.studioFiles, state.studioFiles);
+          renderFileTabs();
+          runPreview();
+          toast(`Applied to ${target}`);
+        };
+        btns.appendChild(applyBtn);
+      }
+
+      bar.append(label, btns);
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = codeText;
+      pre.appendChild(code);
+      wrap.append(bar, pre);
+      container.appendChild(wrap);
+      lastIndex = regex.lastIndex;
+    }
+    if (lastIndex < text.length) {
+      const tail = text.slice(lastIndex);
+      if (tail.trim()) {
+        const span = document.createElement("span");
+        span.textContent = tail;
+        container.appendChild(span);
+      }
+    }
+  }
+
+  function createSetupNoticeCard() {
+    const box = document.createElement("div");
+    box.className = "setup-notice";
+    const p = document.createElement("p");
+    p.textContent = "Connect a Gemini API key, OpenAI-compatible server, or Ollama endpoint to generate live AI responses directly in your browser.";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-primary btn-sm";
+    btn.style.alignSelf = "flex-start";
+    btn.textContent = "Connect Model";
+    btn.onclick = openConnectModal;
+    box.append(p, btn);
+    return box;
+  }
+
+  function renderMessageList(feedId, list, options) {
+    const feed = $(feedId);
+    feed.innerHTML = "";
+    if (!list.length) {
+      feed.appendChild(options.emptyBuilder());
+      return;
+    }
+    list.forEach((m) => {
+      const card = document.createElement("div");
+      card.className = "msg-card " + (m.role === "user" ? "user" : m.role === "error" ? "error" : "assistant");
+      const role = document.createElement("div");
+      role.className = "msg-role";
+      role.textContent = m.role === "user" ? "You" : m.role === "error" ? "Notice" : (m.model || "Model");
+      const body = document.createElement("div");
+      body.className = "msg-body";
+      renderSafeRichText(body, m.content, options.allowApply);
+      card.append(role, body);
+      feed.appendChild(card);
+    });
+    feed.scrollTop = feed.scrollHeight;
+  }
+
+  // Split Build Chat
+  function renderBuildMessages() {
+    renderMessageList("buildChatFeed", state.buildMessages, {
+      allowApply: true,
+      emptyBuilder: () => {
+        const wrap = document.createElement("div");
+        wrap.style.display = "flex";
+        wrap.style.flexDirection = "column";
+        wrap.style.gap = "10px";
+        if (!getActiveProvider()) {
+          wrap.appendChild(createSetupNoticeCard());
+        }
+        const label = document.createElement("div");
+        label.className = "hint-note";
+        label.textContent = "Quick starter ideas (requires a connected model):";
+        wrap.appendChild(label);
+
+        [
+          "Build a modern calculator app using separate html, css, and js code blocks.",
+          "Create a clean todo app with dark obsidian styling and localStorage saving.",
+          "Update index.html and styles.css into a sleek AI startup landing card."
+        ].forEach((idea) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "starter-card";
+          btn.textContent = idea;
+          btn.onclick = () => {
+            $("buildPromptInput").value = idea;
+            $("buildPromptInput").focus();
+          };
+          wrap.appendChild(btn);
+        });
+        return wrap;
+      }
+    });
+  }
+
+  async function runBuildPrompt() {
+    const input = $("buildPromptInput");
+    const raw = input.value.trim();
+    if (!raw) return;
+
+    const prov = getActiveProvider();
+    if (!prov) {
+      openConnectModal();
+      toast("Connect a model to run AI Builder");
+      return;
+    }
+
+    const fileSnapshot = Object.entries(state.studioFiles)
+      .map(([name, content]) => `--- ${name} ---\n${String(content).slice(0, 4000)}`)
+      .join("\n\n");
+
+    state.buildMessages.push({
+      role: "user",
+      content: raw,
+      apiContent: `${raw}\n\nCurrent project files:\n${fileSnapshot}`
+    });
+    input.value = "";
+    renderBuildMessages();
+
+    const btn = $("buildSendBtn");
+    btn.disabled = true;
+    btn.textContent = "…";
+
+    try {
+      const sys = "You are Kolistefre Coder inside a live web studio. Always return complete runnable code in fenced ```html, ```css, and ```js code blocks so the user can apply them directly to index.html, styles.css, and app.js.";
+      const reply = await callModelApi(prov, sys, state.buildMessages);
+      state.buildMessages.push({ role: "assistant", content: reply, model: prov.model });
+      saveJson(KEYS.buildMessages, state.buildMessages.slice(-24));
+      renderBuildMessages();
+    } catch (err) {
+      state.buildMessages.push({ role: "error", content: `Request failed: ${err.message}` });
+      renderBuildMessages();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Build";
+    }
+  }
+
+  $("buildSendBtn").addEventListener("click", runBuildPrompt);
+  $("buildPromptInput").addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      e.preventDefault();
+      runBuildPrompt();
+    }
+  });
+  $("clearBuildChatBtn").addEventListener("click", () => {
+    state.buildMessages = [];
+    saveJson(KEYS.buildMessages, []);
+    renderBuildMessages();
+  });
+
+  // Create Prompt View
+  function renderPromptMessages() {
+    renderMessageList("chatMessages", state.messages, {
+      allowApply: true,
+      emptyBuilder: () => {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        const mark = document.createElement("div");
+        mark.className = "empty-mark";
+        mark.textContent = "K";
+        const h2 = document.createElement("h2");
+        h2.textContent = "Start building with Kolistefre AI";
+        const p = document.createElement("p");
+        p.textContent = "Run prompts with your own Gemini API key, OpenAI-compatible endpoint, or Ollama server.";
+        empty.append(mark, h2, p);
+        if (!getActiveProvider()) {
+          empty.appendChild(createSetupNoticeCard());
+        }
+        const grid = document.createElement("div");
+        grid.className = "starter-grid";
+        grid.style.marginTop = "14px";
+        [
+          "Design a modular FastAPI backend architecture with Docker sandboxing.",
+          "Explain RAG ingestion vs. LoRA/QLoRA fine-tuning for coding models.",
+          "Generate a clean responsive HTML/CSS/JS pricing page."
+        ].forEach((promptText) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "starter-card";
+          btn.textContent = promptText;
+          btn.onclick = () => {
+            $("promptInput").value = promptText;
+            updateCounters();
+            $("promptInput").focus();
+          };
+          grid.appendChild(btn);
+        });
+        empty.appendChild(grid);
+        return empty;
+      }
+    });
+    updateCounters();
+  }
+
+  function updateCounters() {
+    $("charCount").textContent = String($("promptInput").value.length);
+    $("msgCount").textContent = String(state.messages.length + state.buildMessages.length);
+  }
+
   $("promptInput").addEventListener("input", updateCounters);
   $("promptInput").addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
       runPrompt();
     }
-  });
-
-  document.querySelectorAll(".starter-card").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      $("promptInput").value = btn.dataset.prompt || "";
-      updateCounters();
-      $("promptInput").focus();
-    });
   });
 
   $("fileAttachInput").addEventListener("change", (e) => {
@@ -302,149 +716,43 @@
     $("attachmentChip").classList.add("hidden");
   });
 
-  function updateCounters() {
-    $("charCount").textContent = String($("promptInput").value.length);
-    $("msgCount").textContent = String(state.messages.length);
-  }
-
-  function renderMessages() {
-    const feed = $("chatMessages");
-    feed.innerHTML = "";
-    if (!state.messages.length) {
-      const empty = $("chatEmptyState");
-      if (empty) feed.appendChild(empty);
-      updateCounters();
-      return;
-    }
-    state.messages.forEach((m) => {
-      const card = document.createElement("div");
-      card.className = "msg-card " + (m.role === "user" ? "user" : m.role === "error" ? "error" : "assistant");
-      const role = document.createElement("div");
-      role.className = "msg-role";
-      role.textContent = m.role === "user" ? "You" : m.role === "error" ? "Endpoint Error" : (m.model || "Model");
-      const body = document.createElement("div");
-      body.className = "msg-body";
-      renderSafeTextWithCodeBlocks(body, m.content);
-      card.append(role, body);
-      feed.appendChild(card);
-    });
-    feed.scrollTop = feed.scrollHeight;
-    updateCounters();
-  }
-
-  function renderSafeTextWithCodeBlocks(container, text) {
-    const parts = String(text).split(/```/);
-    parts.forEach((part, idx) => {
-      if (idx % 2 === 1) {
-        const pre = document.createElement("pre");
-        const code = document.createElement("code");
-        const newlineIdx = part.indexOf("\n");
-        code.textContent = newlineIdx >= 0 ? part.slice(newlineIdx + 1) : part;
-        pre.appendChild(code);
-        container.appendChild(pre);
-      } else if (part.trim()) {
-        const span = document.createElement("span");
-        span.textContent = part;
-        container.appendChild(span);
-      }
-    });
-  }
-
-  const emptyStateNode = $("chatEmptyState");
-
-  function restoreEmptyState() {
-    const feed = $("chatMessages");
-    feed.innerHTML = "";
-    feed.appendChild(emptyStateNode);
-    updateCounters();
-  }
-
   async function runPrompt() {
     const input = $("promptInput");
     const rawText = input.value.trim();
     if (!rawText) return;
 
+    const prov = getActiveProvider();
+    if (!prov) {
+      openConnectModal();
+      toast("Connect a model to run prompts");
+      return;
+    }
+
     const fullText = state.attachment
       ? `${rawText}\n\n[Attached file: ${state.attachment.name}]\n\`\`\`\n${state.attachment.content}\n\`\`\``
       : rawText;
 
-    state.messages.push({ role: "user", content: rawText });
+    state.messages.push({ role: "user", content: rawText, apiContent: fullText });
     if ($("sessionTitle").textContent === "Untitled prompt") {
       $("sessionTitle").textContent = rawText.slice(0, 42);
     }
     input.value = "";
     state.attachment = null;
     $("attachmentChip").classList.add("hidden");
-    renderMessages();
-
-    const prov = getActiveProvider();
-    if (!prov) {
-      state.messages.push({
-        role: "error",
-        content: "No live AI endpoint is connected yet. Open the Models tab to register an Ollama server or OpenAI-compatible HTTPS API, then run this prompt again."
-      });
-      renderMessages();
-      return;
-    }
-
-    const sys = $("systemPromptInput").value.trim();
-    const apiMessages = [];
-    if (sys) apiMessages.push({ role: "system", content: sys });
-    state.messages.forEach((m, idx) => {
-      if (m.role === "user" || m.role === "assistant") {
-        apiMessages.push({
-          role: m.role,
-          content: idx === state.messages.length - 1 ? fullText : m.content
-        });
-      }
-    });
+    renderPromptMessages();
 
     const runBtn = $("runBtn");
     runBtn.disabled = true;
     runBtn.textContent = "Running…";
 
     try {
-      let reply = "";
-      const headers = { "Content-Type": "application/json" };
-      if (prov.apiKey) headers["Authorization"] = `Bearer ${prov.apiKey}`;
-
-      if (prov.type === "ollama") {
-        const res = await fetch(`${prov.baseUrl}/api/chat`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            model: prov.model,
-            stream: false,
-            messages: apiMessages,
-            options: { temperature: state.settings.temperature, top_p: state.settings.topP, num_predict: state.settings.maxTokens }
-          })
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-        const data = await res.json();
-        reply = data.message?.content || "(Empty response)";
-      } else {
-        const res = await fetch(`${prov.baseUrl}/chat/completions`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            model: prov.model,
-            messages: apiMessages,
-            temperature: state.settings.temperature,
-            top_p: state.settings.topP,
-            max_tokens: state.settings.maxTokens
-          })
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-        const data = await res.json();
-        reply = data.choices?.[0]?.message?.content || "(Empty response)";
-      }
-
+      const reply = await callModelApi(prov, $("systemPromptInput").value.trim(), state.messages);
       state.messages.push({ role: "assistant", content: reply, model: prov.model });
-      renderMessages();
+      renderPromptMessages();
       autoSaveSession();
     } catch (err) {
-      state.messages.push({ role: "error", content: `Request failed: ${err.message}. Check endpoint URL, API key, HTTPS, and CORS headers.` });
-      renderMessages();
+      state.messages.push({ role: "error", content: `Request failed: ${err.message}` });
+      renderPromptMessages();
     } finally {
       runBtn.disabled = false;
       runBtn.textContent = "Run";
@@ -456,7 +764,7 @@
   $("clearChatBtn").addEventListener("click", () => {
     state.messages = [];
     $("sessionTitle").textContent = "Untitled prompt";
-    restoreEmptyState();
+    renderPromptMessages();
   });
 
   $("newSessionBtn").addEventListener("click", () => {
@@ -464,7 +772,7 @@
     state.messages = [];
     $("sessionTitle").textContent = "Untitled prompt";
     switchView("prompt");
-    restoreEmptyState();
+    renderPromptMessages();
     toast("New session started");
   });
 
@@ -474,7 +782,7 @@
       id: state.sessionId,
       title: $("sessionTitle").textContent,
       systemPrompt: $("systemPromptInput").value,
-      messages: state.messages,
+      messages: state.messages.map((m) => ({ role: m.role, content: m.content, model: m.model })),
       updatedAt: new Date().toISOString()
     };
     const idx = state.history.findIndex((h) => h.id === state.sessionId);
@@ -517,7 +825,7 @@
         $("sessionTitle").textContent = h.title;
         $("systemPromptInput").value = h.systemPrompt || "";
         switchView("prompt");
-        renderMessages();
+        renderPromptMessages();
       };
       const delBtn = document.createElement("button");
       delBtn.className = "btn btn-ghost btn-sm";
@@ -533,24 +841,22 @@
     });
   }
 
-  // Code Studio
-  function renderFiles() {
-    const list = $("fileList");
-    list.innerHTML = "";
+  // File Tabs & Live Preview (safe replacer functions to preserve '$' chars)
+  function renderFileTabs() {
+    const tabs = $("fileTabs");
+    tabs.innerHTML = "";
     Object.keys(state.studioFiles).forEach((name) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "file-item" + (name === state.activeFile ? " active" : "");
+      btn.className = "file-tab" + (name === state.activeFile ? " active" : "");
       btn.textContent = name;
       btn.onclick = () => {
         state.activeFile = name;
-        $("activeFileName").textContent = name;
         $("codeEditor").value = state.studioFiles[name] || "";
-        renderFiles();
+        renderFileTabs();
       };
-      list.appendChild(btn);
+      tabs.appendChild(btn);
     });
-    $("activeFileName").textContent = state.activeFile;
     $("codeEditor").value = state.studioFiles[state.activeFile] || "";
   }
 
@@ -565,7 +871,7 @@
     state.studioFiles = clone(tpl);
     state.activeFile = Object.keys(state.studioFiles)[0];
     saveJson(KEYS.studioFiles, state.studioFiles);
-    renderFiles();
+    renderFileTabs();
     runPreview();
     toast("Template loaded");
   });
@@ -575,12 +881,10 @@
     if (!name) return;
     const clean = name.trim();
     if (!clean) return;
-    if (!(clean in state.studioFiles)) {
-      state.studioFiles[clean] = "";
-    }
+    if (!(clean in state.studioFiles)) state.studioFiles[clean] = "";
     state.activeFile = clean;
     saveJson(KEYS.studioFiles, state.studioFiles);
-    renderFiles();
+    renderFileTabs();
   });
 
   $("downloadFileBtn").addEventListener("click", () => {
@@ -621,10 +925,11 @@
 <\/script>`;
 
     html = html
-      .replace(/<link[^>]*href=["']styles\.css["'][^>]*>/i, `<style>${css}</style>`)
-      .replace(/<script[^>]*src=["']app\.js["'][^>]*><\/script>/i, `<script>${js}<\/script>`);
-    if (html.includes("</head>")) {
-      html = html.replace("</head>", consoleBridge + "</head>");
+      .replace(/<link[^>]*href=["']styles\.css["'][^>]*>/i, () => `<style>${css}</style>`)
+      .replace(/<script[^>]*src=["']app\.js["'][^>]*><\/script>/i, () => `<script>${js}<\/script>`);
+
+    if (/<\/head>/i.test(html)) {
+      html = html.replace(/<\/head>/i, () => consoleBridge + "</head>");
     } else {
       html = consoleBridge + html;
     }
@@ -646,24 +951,23 @@
       ? [
           { phase: "PLAN", text: `Analyze failure for: ${goal}` },
           { phase: "DEBUG", text: `Inspect stack trace (${errLog.slice(0, 80)}${errLog.length > 80 ? "…" : ""})` },
-          { phase: "EXECUTE", text: "Apply minimal targeted fix in Code Studio or backend repo" },
-          { phase: "OBSERVE", text: "Check live preview console or test output" },
+          { phase: "EXECUTE", text: "Apply minimal targeted fix in Build Workspace" },
+          { phase: "OBSERVE", text: "Check live preview console output" },
           { phase: "VERIFY", text: "Confirm original error no longer reproduces" },
-          { phase: "COMPLETE", text: "Document root cause and commit fix" }
+          { phase: "COMPLETE", text: "Document root cause and push fix" }
         ]
       : [
           { phase: "PLAN", text: `Break down architecture for: ${goal}` },
-          { phase: "EXECUTE", text: "Create or update project files in Code Studio" },
+          { phase: "EXECUTE", text: "Build or edit files in Build Workspace" },
           { phase: "OBSERVE", text: "Review console logs and edge cases" },
-          { phase: "DEBUG", text: "Resolve layout, syntax, or runtime issues" },
-          { phase: "VERIFY", text: "Run checks and verify responsive behavior" },
+          { phase: "DEBUG", text: "Fix layout, syntax, or runtime bugs" },
+          { phase: "VERIFY", text: "Verify responsive layout and behavior" },
           { phase: "COMPLETE", text: "Push verified changes to GitHub" }
         ];
 
     state.agentRuns.unshift({
       id: "run_" + Date.now(),
       goal,
-      hasError: Boolean(errLog),
       steps: steps.map((s) => ({ ...s, done: false })),
       createdAt: new Date().toISOString()
     });
@@ -737,29 +1041,24 @@
 
     if (type === "rag") {
       return `# Kolistefre AI — RAG Ingestion Pipeline (NOT model fine-tuning)
-# Run in an external Python environment with sentence-transformers + faiss-cpu
 from pathlib import Path
 import json
 import faiss
 from sentence_transformers import SentenceTransformer
 
 DATA_PATH = Path("${dataset}")
-MODEL_NAME = "BAAI/bge-small-en-v1.5"
-
+encoder = SentenceTransformer("BAAI/bge-small-en-v1.5")
 docs = [line.strip() for line in DATA_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
-encoder = SentenceTransformer(MODEL_NAME)
 embeddings = encoder.encode(docs, normalize_embeddings=True)
-
 index = faiss.IndexFlatIP(embeddings.shape[1])
 index.add(embeddings)
 faiss.write_index(index, "kolistefre_rag.index")
 Path("kolistefre_rag_docs.json").write_text(json.dumps(docs, indent=2), encoding="utf-8")
-print(f"Indexed {len(docs)} documents to kolistefre_rag.index")`;
+print(f"Indexed {len(docs)} documents")`;
     }
 
     const q4 = type === "qlora";
     return `# Kolistefre AI — ${q4 ? "QLoRA (4-bit)" : "LoRA"} Fine-Tuning Script
-# Execute on an external CUDA GPU (RunPod, Lambda Labs, Modal, Colab, or Vertex AI)
 import torch
 from datasets import load_dataset
 from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments, Trainer${q4 ? ", BitsAndBytesConfig" : ""}
@@ -771,46 +1070,25 @@ OUTPUT_DIR = "./kolistefre-coder-adapter"
 
 tokenizer = AutoTokenizer.from_pretrained(BASE_MODEL)
 tokenizer.pad_token = tokenizer.eos_token
-
-${q4 ? `bnb_config = BitsAndBytesConfig(
-    load_in_4bit=True,
-    bnb_4bit_quant_type="nf4",
-    bnb_4bit_compute_dtype=torch.bfloat16,
-)
-model = AutoModelForCausalLM.from_pretrained(BASE_MODEL, quantization_config=bnb_config, device_map="auto")
+${q4 ? `bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16)
+model = AutoModelForCausalLM.from_pretrained(BASE_MODEL, quantization_config=bnb, device_map="auto")
 model = prepare_model_for_kbit_training(model)` : `model = AutoModelForCausalLM.from_pretrained(BASE_MODEL, torch_dtype=torch.bfloat16, device_map="auto")`}
+model = get_peft_model(model, LoraConfig(r=${rank}, lora_alpha=${rank * 2}, lora_dropout=0.05, target_modules=["q_proj","k_proj","v_proj","o_proj"], task_type="CAUSAL_LM"))
 
-lora_config = LoraConfig(
-    r=${rank},
-    lora_alpha=${rank * 2},
-    lora_dropout=0.05,
-    target_modules=["q_proj", "k_proj", "v_proj", "o_proj"],
-    task_type="CAUSAL_LM",
-)
-model = get_peft_model(model, lora_config)
-dataset = load_dataset("json", data_files=DATASET_PATH, split="train")
-
+ds = load_dataset("json", data_files=DATASET_PATH, split="train")
 def tokenize(row):
     text = row.get("text") or f"### Instruction:\\n{row.get('instruction','')}\\n### Response:\\n{row.get('output','')}"
     tok = tokenizer(text, truncation=True, max_length=2048, padding="max_length")
     tok["labels"] = tok["input_ids"].copy()
     return tok
 
-tokenized = dataset.map(tokenize, remove_columns=dataset.column_names)
-args = TrainingArguments(
-    output_dir=OUTPUT_DIR,
-    num_train_epochs=${epochs},
-    per_device_train_batch_size=2,
-    gradient_accumulation_steps=4,
-    learning_rate=2e-4,
-    logging_steps=10,
-    save_strategy="epoch",
-    bf16=torch.cuda.is_available(),
-)
-trainer = Trainer(model=model, args=args, train_dataset=tokenized)
-trainer.train()
-model.save_pretrained(OUTPUT_DIR)
-print("Training finished. Adapter saved to", OUTPUT_DIR)`;
+tok_ds = ds.map(tokenize, remove_columns=ds.column_names)
+Trainer(
+    model=model,
+    args=TrainingArguments(output_dir=OUTPUT_DIR, num_train_epochs=${epochs}, per_device_train_batch_size=2, gradient_accumulation_steps=4, learning_rate=2e-4, logging_steps=10, save_strategy="epoch", bf16=torch.cuda.is_available()),
+    train_dataset=tok_ds
+).train()
+model.save_pretrained(OUTPUT_DIR)`;
   }
 
   function renderTrainingScript() {
@@ -832,8 +1110,7 @@ print("Training finished. Adapter saved to", OUTPUT_DIR)`;
   });
 
   $("downloadScriptBtn").addEventListener("click", () => {
-    const type = $("trainType").value;
-    downloadBlob(`kolistefre_${type}_script.py`, buildTrainingScript(), "text/x-python");
+    downloadBlob(`kolistefre_${$("trainType").value}_script.py`, buildTrainingScript(), "text/x-python");
   });
 
   function downloadBlob(filename, content, mime) {
@@ -852,8 +1129,10 @@ print("Training finished. Adapter saved to", OUTPUT_DIR)`;
   applySettingsUI();
   renderProviderSelectors();
   renderProviders();
-  renderFiles();
+  renderFileTabs();
   runPreview();
+  renderBuildMessages();
+  renderPromptMessages();
   renderTrainingScript();
   renderAgentRuns();
   updateCounters();
