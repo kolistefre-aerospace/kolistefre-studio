@@ -114,6 +114,10 @@
                 <span class="loop-pill" data-phase="OBSERVE">OBSERVE</span>
                 <span class="loop-pill" data-phase="COMPLETE">READY</span>
               </div>
+              <div id="localProgressBar" class="progress-wrap hidden" aria-live="polite">
+                <div class="progress-text" id="localProgressText">Loading free local model…</div>
+                <div class="progress-track"><div class="progress-fill" id="localProgressFill"></div></div>
+              </div>
               <div id="buildChatFeed" class="chat-feed compact-feed" role="log" aria-live="polite"></div>
               <div class="composer compact-composer">
                 <div class="composer-row">
@@ -232,22 +236,23 @@
               <label class="field">
                 <span>Type</span>
                 <select id="provType" class="select-input">
+                  <option value="webllm">Free Local AI (No API · WebGPU)</option>
+                  <option value="ollama">Ollama (Self-Hosted)</option>
                   <option value="gemini">Google Gemini API</option>
                   <option value="openai">OpenAI-Compatible</option>
-                  <option value="ollama">Ollama</option>
                 </select>
               </label>
               <label class="field">
                 <span>Base URL</span>
-                <input id="provUrl" type="url" value="https://generativelanguage.googleapis.com/v1beta" />
+                <input id="provUrl" type="url" value="in-browser://webgpu" />
               </label>
               <label class="field">
                 <span>Model ID</span>
-                <input id="provModel" type="text" value="gemini-2.5-flash" />
+                <input id="provModel" type="text" value="Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC" />
               </label>
             </div>
             <div class="form-actions">
-              <input id="provKey" class="key-input" type="password" placeholder="Your API key (stored strictly in this browser's localStorage)" />
+              <input id="provKey" class="key-input" type="password" placeholder="API key (NOT needed for Free Local AI or Ollama)" />
               <button id="addProviderBtn" class="btn btn-primary btn-sm" type="button">Add &amp; Select</button>
             </div>
             <p class="hint-note">Security note: never commit API keys into GitHub. Keys entered here stay only on your device in browser storage and are sent directly to your chosen provider.</p>
@@ -370,29 +375,35 @@
         <h2 id="connectModalTitle">Connect AI Model</h2>
         <button id="closeConnectModalBtn" class="icon-btn" type="button" aria-label="Close modal">&times;</button>
       </div>
-      <p class="subtext">Add your own API key or self-hosted endpoint. Stored strictly in your browser’s <code>localStorage</code>—never committed to GitHub.</p>
+      <p class="subtext">Choose <strong>Free Local AI (No API)</strong> to run an open-source model inside your browser via WebGPU, or connect Ollama / Gemini / OpenAI-compatible servers.</p>
       <div class="form-grid">
         <label class="field">
           <span>Provider Type</span>
           <select id="modalProvType" class="select-input">
+            <option value="webllm">Free Local AI (No API · WebGPU)</option>
+            <option value="ollama">Ollama (Self-Hosted)</option>
             <option value="gemini">Google Gemini API</option>
             <option value="openai">OpenAI-Compatible</option>
-            <option value="ollama">Ollama</option>
           </select>
         </label>
         <label class="field">
           <span>Model ID</span>
-          <input id="modalProvModel" type="text" value="gemini-2.5-flash" />
+          <input id="modalProvModel" type="text" value="Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC" />
         </label>
       </div>
-      <label class="field">
+      <label class="field" id="modalUrlField">
         <span>Base URL</span>
-        <input id="modalProvUrl" type="url" value="https://generativelanguage.googleapis.com/v1beta" />
+        <input id="modalProvUrl" type="url" value="in-browser://webgpu" />
       </label>
-      <label class="field">
-        <span>API Key (required for Gemini / hosted APIs)</span>
-        <input id="modalProvKey" type="password" placeholder="Paste your API key here…" />
+      <label class="field" id="modalKeyField">
+        <span>API Key (not needed for Free Local AI)</span>
+        <input id="modalProvKey" type="password" placeholder="Paste API key (optional for Ollama / not needed for Local AI)" />
       </label>
+      <p id="modalLocalNote" class="hint-note">First run downloads ~400 MB–1 GB once and caches it locally in your browser. Requires WebGPU (Chrome/Edge desktop or newer Android Chrome).</p>
+      <div id="modalLocalProgress" class="progress-wrap hidden" aria-live="polite">
+        <div class="progress-text" id="modalProgressText">Initializing…</div>
+        <div class="progress-track"><div class="progress-fill" id="modalProgressFill"></div></div>
+      </div>
       <div class="modal-actions">
         <button id="cancelConnectBtn" class="btn btn-ghost btn-sm" type="button">Cancel</button>
         <button id="saveConnectBtn" class="btn btn-primary btn-sm" type="button">Save &amp; Connect</button>
@@ -403,6 +414,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="studio-templates.js"></script>
+  <script src="local-ai.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

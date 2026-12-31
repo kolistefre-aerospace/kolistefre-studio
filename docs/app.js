@@ -17,6 +17,11 @@
   const DEFAULT_SETTINGS = { temperature: 0.4, maxTokens: 2048, topP: 0.95 };
 
   const PROVIDER_DEFAULTS = {
+    webllm: {
+      name: "Free Local AI",
+      url: "in-browser://webgpu",
+      model: "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC"
+    },
     gemini: {
       name: "Gemini API",
       url: "https://generativelanguage.googleapis.com/v1beta",
@@ -159,30 +164,78 @@
     if (e.target.id === "connectModal") closeConnectModal();
   });
 
-  function syncProviderPreset(typeSelId, urlId, modelId) {
+  function updateModalFieldVisibility() {
+    const isLocal = $("modalProvType").value === "webllm";
+    $("modalUrlField").classList.toggle("hidden", isLocal);
+    $("modalKeyField").classList.toggle("hidden", isLocal);
+    $("modalLocalNote").classList.toggle("hidden", !isLocal);
+  }
+
+  function showLocalProgress(target, report) {
+    const wrap = $(target === "modal" ? "modalLocalProgress" : "localProgressBar");
+    const txt = $(target === "modal" ? "modalProgressText" : "localProgressText");
+    const fill = $(target === "modal" ? "modalProgressFill" : "localProgressFill");
+    if (!report) {
+      wrap.classList.add("hidden");
+      return;
+    }
+    wrap.classList.remove("hidden");
+    const pct = Math.max(2, Math.min(100, Math.round((report.progress || 0) * 100)));
+    fill.style.width = `${pct}%`;
+    txt.textContent = report.text || `Loading model… ${pct}%`;
+  }
+
+  function syncProviderPreset(typeSelId, urlId, modelId, onSync) {
     $(typeSelId).addEventListener("change", () => {
       const preset = PROVIDER_DEFAULTS[$(typeSelId).value];
       if (!preset) return;
       $(urlId).value = preset.url;
       $(modelId).value = preset.model;
+      if (onSync) onSync();
     });
   }
-  syncProviderPreset("modalProvType", "modalProvUrl", "modalProvModel");
+  syncProviderPreset("modalProvType", "modalProvUrl", "modalProvModel", updateModalFieldVisibility);
   syncProviderPreset("provType", "provUrl", "provModel");
+  updateModalFieldVisibility();
 
-  $("saveConnectBtn").addEventListener("click", () => {
+  $("saveConnectBtn").addEventListener("click", async () => {
     const type = $("modalProvType").value;
-    const baseUrl = $("modalProvUrl").value.trim().replace(/\/+$/, "");
+    const baseUrl = type === "webllm" ? "in-browser://webgpu" : $("modalProvUrl").value.trim().replace(/\/+$/, "");
     const model = $("modalProvModel").value.trim();
-    const apiKey = $("modalProvKey").value.trim();
-    if (!baseUrl || !model) {
-      toast("Enter base URL and model ID");
+    const apiKey = type === "webllm" ? "" : $("modalProvKey").value.trim();
+    if (!model || (type !== "webllm" && !baseUrl)) {
+      toast("Enter required provider fields");
       return;
     }
-    if (type !== "ollama" && !apiKey) {
+    if ((type === "gemini" || type === "openai") && !apiKey) {
       toast("Enter an API key for this provider");
       return;
     }
+
+    if (type === "webllm") {
+      if (!window.KolistefreLocalAI || !window.KolistefreLocalAI.isSupported()) {
+        toast("WebGPU not supported here — use Chrome/Edge or Ollama");
+        showLocalProgress("modal", { progress: 0, text: "WebGPU unavailable in this browser. Switch to Ollama or API." });
+        return;
+      }
+      const btn = $("saveConnectBtn");
+      btn.disabled = true;
+      btn.textContent = "Loading…";
+      try {
+        await window.KolistefreLocalAI.load(model, (rep) => showLocalProgress("modal", rep));
+        showLocalProgress("modal", null);
+        const name = `Free Local AI (${model.split("-Instruct")[0]})`;
+        addProvider({ name, type, baseUrl, model, apiKey: "" });
+        closeConnectModal();
+      } catch (err) {
+        showLocalProgress("modal", { progress: 0, text: `Load failed: ${err.message}` });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Save & Connect";
+      }
+      return;
+    }
+
     const name = `${PROVIDER_DEFAULTS[type]?.name || type} (${model})`;
     addProvider({ name, type, baseUrl, model, apiKey });
     $("modalProvKey").value = "";
@@ -342,8 +395,18 @@
     const prov = getActiveProvider();
     const out = $("probeStatus");
     if (!prov) {
-      out.textContent = "Click Connect above to add a model endpoint.";
+      out.textContent = "Click Connect above to load Free Local AI or add a server.";
       openConnectModal();
+      return;
+    }
+    if (prov.type === "webllm") {
+      if (!window.KolistefreLocalAI?.isSupported()) {
+        out.textContent = "WebGPU unavailable in this browser.";
+        return;
+      }
+      out.textContent = window.KolistefreLocalAI.getLoadedModelId() === prov.model
+        ? "Ready · running locally via WebGPU (no API)"
+        : "Not downloaded yet — click Connect or send a prompt to load.";
       return;
     }
     const headers = {};
@@ -369,8 +432,32 @@
     }
   });
 
-  // Real Inference Helper (Gemini / OpenAI-compatible / Ollama)
+  // Real Inference Helper (Free WebLLM / Gemini / OpenAI-compatible / Ollama)
   async function callModelApi(prov, systemText, historyMessages) {
+    if (prov.type === "webllm") {
+      const localMessages = [];
+      if (systemText) localMessages.push({ role: "system", content: systemText });
+      historyMessages.forEach((m) => {
+        if (m.role === "user" || m.role === "assistant") {
+          localMessages.push({ role: m.role, content: m.apiContent || m.content });
+        }
+      });
+      try {
+        return await window.KolistefreLocalAI.chat(
+          localMessages,
+          {
+            model: prov.model,
+            temperature: state.settings.temperature,
+            topP: state.settings.topP,
+            maxTokens: Math.min(state.settings.maxTokens, 1536)
+          },
+          (rep) => showLocalProgress("main", rep)
+        );
+      } finally {
+        showLocalProgress("main", null);
+      }
+    }
+
     if (prov.type === "gemini") {
       const contents = historyMessages
         .filter((m) => m.role === "user" || m.role === "assistant")
